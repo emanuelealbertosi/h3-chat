@@ -459,3 +459,7 @@ Le impostazioni richiedono uno stato aggiornato dal motore prima di aprirsi; se 
 RTX Video Super Resolution è disponibile come motore opzionale e autonomo, per video generati o esterni. Premi **Upscale** sotto un video oppure accanto alla galleria; configura default, installazione e qualità RTX in **Impostazioni → Upscale video**. Prove brevi, proporzioni, tempi, audio originale e recupero dei blocchi interrotti: [guida](docs/upscale.md).
 
 LoRA per modifica video: Character Swap e VFX Edit FFP sono selezionabili dal pulsante LoRA della chat e dalle modali video, con peso regolabile e guida allineata opzionale. Vedi [configurazione e limiti](docs/video-edit-loras.md).
+
+## Motore chat Basalt su Windows
+
+Puoi collegare pack locali a un runtime Basalt CUDA già installato. [Configurazione e profili](docs/basalt-runtime.md).

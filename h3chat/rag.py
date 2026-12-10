@@ -198,7 +198,7 @@ class Knowledge:
         from .project_uploads import ProjectUploads
         self.uploads=ProjectUploads(self)
     @contextmanager
-    def resource(self,settings,cancel):
+    def resource(self,settings,cancel,stage):
         gpu=settings.get('rag_device')=='gpu' and bool(settings.get('rag_embedding_model'));locked=False
         try:
             if gpu:
@@ -206,7 +206,7 @@ class Knowledge:
                     if cancel.is_set():raise Cancelled()
                 locked=True
                 if cancel.is_set():raise Cancelled()
-                if self.release_gpu and settings.get('memory_policy')!='resident':self.release_gpu()
+                if self.release_gpu and settings.get('memory_policy')!='resident':self.release_gpu(settings,stage)
             yield
         finally:
             if locked:self.compute_lock.release()
@@ -314,7 +314,8 @@ class Knowledge:
         def work():
             try:
                 settings=getattr(self,'execution_settings',lambda s:s)(self.store.settings())
-                with self.resource(settings,self.closed),self.index_lock:self.index(ident,settings,self.closed,lambda s:self.progress(ident,s))
+                def stage(message):self.progress(ident,message)
+                with self.resource(settings,self.closed,stage),self.index_lock:self.index(ident,settings,self.closed,stage)
                 with self.lock:self.tasks[ident].update(status='done',stage='Indice aggiornato')
             except Exception as e:
                 with self.lock:self.tasks[ident].update(status='failed',error=str(e),stage='Indicizzazione interrotta')
@@ -423,7 +424,7 @@ class Knowledge:
             temporary.unlink(missing_ok=True)
     def retrieve(self,ident,query,settings,cancel,stage,source_ids=None):
         settings=getattr(self,'execution_settings',lambda s:s)(settings)
-        with self.resource(settings,cancel),self.index_lock:
+        with self.resource(settings,cancel,stage),self.index_lock:
             try:return self._retrieve(ident,query,settings,cancel,stage,source_ids)
             finally:self.embeddings.close()
     def _retrieve(self,ident,query,settings,cancel,stage,source_ids=None):

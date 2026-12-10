@@ -130,6 +130,15 @@ def assess_model(model, settings, hardware, references=1):
     if model.get('api'):
         return {'id':model['id'],'name':model['name'],'status':'ok','title':'LLM via API','advice':'I pesi LLM e il contesto sono gestiti dal provider. Nessun caricamento LLM nella RAM/VRAM locale.',
                 'oom_risk':False,'ram_gb':0,'vram_gb':0,'cpu_ram_gb':0,'gpu_name':None,'assumptions':['Non comprende la memoria dei motori locali immagini, musica, video e trascrizione.'],'recommended_patch':{}}
+    if model.get('engine')=='basalt':
+        needed=model['basalt']['min_vram']/1024
+        gpu=next((g for g in hardware['gpu'] if g.get('vendor')=='NVIDIA'),None)
+        cpu_only=settings['profile']=='cpu' or settings['backend']=='cpu'
+        return {'id':model['id'],'name':model['name'],'status':'warning' if cpu_only or not gpu else 'ok',
+                'title':'Basalt CUDA','advice':'Servono una GPU NVIDIA e VRAM libera al caricamento.',
+                'oom_risk':False,'ram_gb':0,'vram_gb':round(needed,1),'cpu_ram_gb':0,
+                'gpu_name':gpu.get('name') if gpu else None,'assumptions':['La VRAM indicata è la soglia libera di avvio. Basalt calcola sul momento la ripartizione tra RAM e GPU.'],
+                'recommended_patch':{}}
     chat='chat' in model['capabilities']; files=model['files']; p=model.get('parameters',{})
     if chat and settings.get('llm_acceleration')=='qwen27':
         from .llm_acceleration import estimate

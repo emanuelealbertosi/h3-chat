@@ -69,13 +69,19 @@ class Session:
         self.child_env=None;self.acceleration=None
         self.ready=False;self.events=queue.Queue();self.started=time.time();self.uses=0
         self.reader=None
+        self.owned_tree=False
 
     def alive(self):return self.process is not None and self.process.poll() is None
 
-    def start(self,args,*,ipc=False,cwd=None):
+    def start(self,args,*,ipc=False,cwd=None,owned_tree=False):
         self.log_path.parent.mkdir(parents=True,exist_ok=True)
         self.log=self.log_path.open('wb')
         try:
+            if owned_tree:
+                from .agent_browser_process import WindowsBrowserProcess
+                self.process=WindowsBrowserProcess(args,self.log,cwd,self.child_env)
+                self.owned_tree=True
+                return
             if os.name!='nt':
                 # Native supervisor owns detached descendants as well as the
                 # main worker. This keeps Stop effective for CPU renderers,
@@ -150,6 +156,10 @@ class Session:
 
     def stop(self):
         self.ready=False
+        if self.owned_tree:
+            self.process.close()
+            self.process=None
+            self.owned_tree=False
         if self.alive():
             self.process.terminate()
             try:self.process.wait(timeout=5)

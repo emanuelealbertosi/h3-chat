@@ -5,7 +5,8 @@ import math
 KEYS=('context','max_tokens','temperature','think_level','gpu_layers','mtp_enabled','mtp_draft_tokens','prompt_max_tokens','music_prompt_max_tokens','video_prompt_max_tokens')
 BASE={'context':4096,'max_tokens':1024,'temperature':.7,'think_level':'off','gpu_layers':20,'mtp_enabled':False,'mtp_draft_tokens':3,'prompt_max_tokens':2200,'music_prompt_max_tokens':2200,'video_prompt_max_tokens':3000}
 MAX_CONTEXT=2**31-1
-MAX_OUTPUT_TOKENS=100000
+MAX_OUTPUT_TOKENS=MAX_CONTEXT//2
+MAX_VIDEO_PROMPT_TOKENS=100000
 KEYS=(*KEYS,'llm_timeout')
 BASE['llm_timeout']=1800
 KEYS=(*KEYS,'vision_max_refs')
@@ -24,7 +25,7 @@ def validate(values):
     validate_steering(values)
     if 'llm_acceleration' in values and values['llm_acceleration'] not in ('standard','qwen27'):raise ValueError('Ottimizzazione LLM non valida.')
     if 'llm_timeout' in values and (type(values['llm_timeout']) is not int or not 60<=values['llm_timeout']<=14400):raise ValueError('Tempo massimo LLM: da 60 a 14400 secondi.')
-    for key,lo,hi in (('vision_max_refs',1,12),('context',1024,MAX_CONTEXT),('max_tokens',64,MAX_OUTPUT_TOKENS),('gpu_layers',0,999),('mtp_draft_tokens',1,8),('prompt_max_tokens',256,8192),('music_prompt_max_tokens',256,8192),('video_prompt_max_tokens',256,MAX_OUTPUT_TOKENS)):
+    for key,lo,hi in (('vision_max_refs',1,12),('context',1024,MAX_CONTEXT),('max_tokens',64,MAX_OUTPUT_TOKENS),('gpu_layers',0,999),('mtp_draft_tokens',1,8),('prompt_max_tokens',256,8192),('music_prompt_max_tokens',256,8192),('video_prompt_max_tokens',256,MAX_VIDEO_PROMPT_TOKENS)):
         if key in values and (type(values[key]) is not int or not lo<=values[key]<=hi):raise ValueError(f'{key}: inserisci un intero tra {lo} e {hi}.')
     if 'temperature' in values and (type(values['temperature']) not in (int,float) or not math.isfinite(values['temperature']) or not 0<=values['temperature']<=2):raise ValueError('Temperatura LLM fuori intervallo.')
     if 'think_level' in values and values['think_level'] not in ('off','low','med','high','xhigh'):raise ValueError('Thinking LLM non valido.')

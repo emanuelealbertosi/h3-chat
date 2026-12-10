@@ -70,9 +70,9 @@ class Workspaces:
                 self.compute.release()
                 with self.queue:self.queue.notify_all()
         app.execute_job=execute
-        def release():
-            self.release_others(app);app.engine.stop()
-        app.knowledge.release_gpu=release
+        def prepare_rag(settings,stage):
+            self.release_others(app);app.engine.prepare_rag(settings,stage)
+        app.knowledge.release_gpu=prepare_rag
 
     def release_others(self,app):
         with self.lock:others=[self.owner,*self.items.values()]

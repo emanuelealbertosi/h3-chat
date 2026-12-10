@@ -3,14 +3,14 @@ import os,subprocess
 
 
 class WindowsBrowserProcess:
-    def __init__(self,args,log,cwd):
+    def __init__(self,args,log,cwd,env=None):
         import ctypes as C
         from ctypes import wintypes as W
         import msvcrt
         from .computer_process import dlls
         from .windows_sandbox import STARTUPINFOEX,PROCESS_INFORMATION,EXTENDED_LIMITS
         self.C=C;self.W=W;self.k,_,_=dlls();self.job=None;self.proc=PROCESS_INFORMATION();self.returncode=None
-        k=self.k;attributes=None
+        k=self.k;attributes=None;assigned=False
         def check(value):
             if not value:raise C.WinError(C.get_last_error())
             return value
@@ -27,12 +27,17 @@ class WindowsBrowserProcess:
                     startup=STARTUPINFOEX();startup.StartupInfo.cb=C.sizeof(startup);startup.lpAttributeList=C.cast(attributes,C.c_void_p)
                     startup.StartupInfo.dwFlags=0x100;startup.StartupInfo.hStdInput=handles[0];startup.StartupInfo.hStdOutput=handles[1];startup.StartupInfo.hStdError=handles[1]
                     command=C.create_unicode_buffer(subprocess.list2cmdline([str(v) for v in args]))
-                    check(k.CreateProcessW(None,command,None,None,True,0x80000|0x08000000|0x4,None,str(cwd),C.byref(startup),C.byref(self.proc)))
-                    check(k.AssignProcessToJobObject(self.job,self.proc.hProcess));check(k.ResumeThread(self.proc.hThread)!=0xffffffff)
+                    environment=C.create_unicode_buffer('\0'.join(f'{name}={value}' for name,value in sorted(env.items(),key=lambda item:item[0].upper()))+'\0') if env is not None else None
+                    check(k.CreateProcessW(None,command,None,None,True,0x80000|0x08000000|0x400|0x4,environment,str(cwd),C.byref(startup),C.byref(self.proc)))
+                    check(k.AssignProcessToJobObject(self.job,self.proc.hProcess));assigned=True
+                    check(k.ResumeThread(self.proc.hThread)!=0xffffffff)
                     self.pid=self.proc.dwProcessId
                 finally:
                     for handle in handles:os.set_handle_inheritable(handle,False)
-        except BaseException:self.close();raise
+        except BaseException:
+            if self.proc.hProcess and not assigned:k.TerminateProcess(self.proc.hProcess,1)
+            self.close()
+            raise
         finally:
             if attributes:k.DeleteProcThreadAttributeList(attributes)
             if self.proc.hThread:k.CloseHandle(self.proc.hThread);self.proc.hThread=None

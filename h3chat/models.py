@@ -90,7 +90,8 @@ def model_path(root, model, value):
     if model.get('external'):
         path=Path(value)
         sidecar=model.get('engine')=='music' and any(f['path']==value and f['role'] in ('tokenizer','model_config','generation_config','vae_config') for f in model['files'])
-        if not path.is_absolute() or (path.suffix.lower() not in ('.gguf','.safetensors') and not sidecar):
+        basename=path.suffix.lower()
+        if not path.is_absolute() or (basename not in ('.gguf','.safetensors') and not sidecar and not (basename=='.basalt' and model.get('engine')=='basalt')):
             raise ValueError('Percorso del modello esterno non valido.')
         return path.resolve()
     return safe_join(root,value)
@@ -140,6 +141,9 @@ def discover_local(root):
 
 
 def inspect_model(root, model):
+    if model.get('engine')=='basalt':
+        from .basalt_runtime import traits
+        return traits(model)
     if model.get('remote_media'):return {'ready':True,'complete':True}
     if model.get('api'):
         from .providers import traits

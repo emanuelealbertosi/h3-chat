@@ -31,7 +31,7 @@ from .music_options import validate as validate_music_options, validate_fields a
 from .music_runtime import status as music_status
 from .upscale_runtime import ready as upscale_ready
 from .vision_runtime import status as vision_status, SAMPLERS as VISION_SAMPLERS, SCHEDULERS as VISION_SCHEDULERS
-from .llm_options import KEYS as LLM_KEYS, MAX_OUTPUT_TOKENS, defaults as llm_defaults, merge as merge_llm_settings, validate_presets as validate_llm_presets
+from .llm_options import KEYS as LLM_KEYS, MAX_OUTPUT_TOKENS, MAX_VIDEO_PROMPT_TOKENS, defaults as llm_defaults, merge as merge_llm_settings, validate_presets as validate_llm_presets
 from .store import DEFAULTS, PROFILES, Store, uid
 from .rag import Knowledge, validate as validate_rag, grounded, quote_warnings
 from .devices import validate as validate_devices, label as device_label, CPU_WARNING
@@ -91,7 +91,7 @@ class Service:
         self.lock = threading.RLock()
         from .file_uploads import FileUploads
         self.uploads = FileUploads(self)
-        self.compute_lock=threading.RLock();self.knowledge.compute_lock=self.compute_lock;self.knowledge.release_gpu=self.engine.stop
+        self.compute_lock=threading.RLock();self.knowledge.compute_lock=self.compute_lock;self.knowledge.release_gpu=self.engine.prepare_rag
         self.engine.execution_settings=self.effective_settings
         self.knowledge.execution_settings=self.effective_settings
         self.current_id, self.cancel_event = None, None
@@ -106,9 +106,11 @@ class Service:
 
     def effective_settings(self,settings=None):
         from .execution_mode import effective
+        from .basalt_runtime import preset as basalt_preset
         owner=getattr(self,'execution_owner',self)
         mode=owner.store.settings().get('execution_mode','gpu')
-        return effective(settings if settings is not None else self.store.settings(),self.catalog,mode)
+        settings=effective(settings if settings is not None else self.store.settings(),self.catalog,mode)
+        return basalt_preset(settings,self.catalog.get(settings.get('chat_model')))
 
     def refresh_models(self):
         with self.lock:
@@ -116,6 +118,8 @@ class Service:
             # leave an externally linked model absent while the worker reads it.
             fresh={key:model for key,model in self.catalog.items() if not model.get("local") and not model.get('remote_media')}
             fresh.update({m["id"]:m for m in discover_local(self.root)})
+            from .basalt_runtime import discover as discover_basalt
+            fresh.update({m['id']:m for m in discover_basalt(self.root)})
             for row in self.store.all("SELECT config FROM external_models"):
                 model=build_model(json.loads(row["config"]))
                 fresh[model["id"]]=model
@@ -260,6 +264,13 @@ class Service:
             else:raise ValueError('In modalità CPU scegli un LLM locale o un provider esterno.')
         if 'llm_overrides' in patch:validate_llm_presets(patch['llm_overrides'],patch.get('profile',current['profile']))
         s = merge_llm_settings(current,patch)
+        from .basalt_runtime import preset as basalt_preset
+        selected=s.get('chat_model')
+        initial = set()
+        if selected!=current.get('chat_model') and selected not in current.get('llm_overrides',{}):
+            explicit = patch.get('llm_overrides',{}).get(selected,{})
+            initial = {'temperature','think_level','max_tokens'} - patch.keys() - explicit.keys()
+        s=basalt_preset(s,self.catalog.get(selected),initial)
         from .agent_state import options as agent_options
         agent_defaults=agent_options(s.get('agent_defaults',{}))
         if agent_defaults.get('scope')!='h3' or agent_defaults.get('grant_id'):raise ValueError('Le preferenze Agent non possono salvare autorizzazioni di accesso al computer.')
@@ -332,7 +343,7 @@ class Service:
                 validate_minimax_music(value)
             else:validate_music_options(value)
         if type(s['video_auto']) is not bool or type(s['video_advanced']) is not bool:raise ValueError('Video: opzione non valida.')
-        if type(s['video_prompt_max_tokens']) is not int or not 256<=s['video_prompt_max_tokens']<=MAX_OUTPUT_TOKENS:raise ValueError(f'Token Assistant video: scegli da 256 a {MAX_OUTPUT_TOKENS}.')
+        if type(s['video_prompt_max_tokens']) is not int or not 256<=s['video_prompt_max_tokens']<=MAX_VIDEO_PROMPT_TOKENS:raise ValueError(f'Token Assistant video: scegli da 256 a {MAX_VIDEO_PROMPT_TOKENS}.')
         if not isinstance(s['video_overrides'],dict) or len(s['video_overrides'])>100:raise ValueError('Preset video non validi.')
         for key,value in s['video_overrides'].items():
             if not isinstance(key,str) or len(key)>150:raise ValueError('Identificativo preset video non valido.')
@@ -711,7 +722,7 @@ class Service:
             self.execute_job(job, self.cancel_event)
             with self.lock:
                 self.current_id, self.cancel_event = None, None
-                self.engine.configure(self.store.settings())
+                self.engine.configure(self.store.settings(),keep_active_chat=True)
 
     def execute_job(self, job, cancel):
         from .request_timing import start as start_timing, finish as finish_timing
@@ -748,6 +759,9 @@ class Service:
             if settings.get('_lab') in ('slides','infographic','poster'):
                 from .slide_context import compact_history
                 history=compact_history(history)
+            else:
+                from .slide_context import animation_history
+                history=animation_history(history)
             log_path = self.data / "logs" / (job["id"] + ".log")
             log_path.parent.mkdir(parents=True, exist_ok=True)
             def stage(label):

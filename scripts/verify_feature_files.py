@@ -14,6 +14,7 @@ STUDIO_FILES=frozenset((
     'static/dialogs.css',
 ))
 NEW_FEATURE_FILES=frozenset((
+    'h3chat/basalt_runtime.py','docs/basalt-runtime.md',
     'ui/image-viewer.js','ui/image-zoom.js',
     'ui/installations.js','ui/setup-guide.js','ui/settings-navigation.js','ui/settings-sections.js',
     'h3chat/ph3_image.py','native/ph3-worker.py','scripts/install-ph3.py','scripts/ph3-sources.json','docs/ph3-image.md',
@@ -41,6 +42,7 @@ def verify_members(names,platform=None):
     """Validate actual archive members, not merely files on the build host."""
     relative={str(name).removeprefix('H3-Chat/') for name in names}
     required=REQUIRED|(NVIDIA_INSTALLER_FILES if platform in ('windows','linux') else frozenset())
+    if platform=='windows':required=required|{'scripts/link_basalt.py'}
     missing=required-relative
-    if missing:raise ValueError('Release incomplete: missing poster/Studio/font files: '+', '.join(sorted(missing)))
+    if missing:raise ValueError('Release incomplete: missing required feature files: '+', '.join(sorted(missing)))
     return {'poster_files':len(POSTER_FILES),'studio_files':len(STUDIO_FILES),'font_and_license_files':len(FONT_FILES),'total_required_files':len(required)}

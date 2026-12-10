@@ -10,10 +10,17 @@ export function llmOptions(state){
  return options;
 }
 const pick=(draft,state)=>Object.fromEntries(llmOptions(state).keys.map(k=>[k,draft[k]]));
+function basaltPreset(values,model,saved={}){
+ if(model?.engine!=='basalt')return values;
+ const {context_length:context,default_max_tokens:limit}=model.parameters;
+ return {...values,context,max_tokens:Math.min(saved.max_tokens??limit,Math.floor(context/2)),
+  temperature:saved.temperature??.2,think_level:saved.think_level??'low',mtp_enabled:false,llm_acceleration:'standard',llm_steering_enabled:false};
+}
 export function syncLlmDraft(draft,state,next=draft.chat_model){
  draft.llm_overrides??={};const previous=draft.chat_model;
  if(previous)draft.llm_overrides[previous]=pick(draft,state);
- if(next!==previous){draft.chat_model=next;Object.assign(draft,llmOptions(state).defaults[draft.profile],draft.llm_overrides[next]||{});}
+ if(next!==previous){draft.chat_model=next;const saved=draft.llm_overrides[next]||{};
+  Object.assign(draft,basaltPreset({...llmOptions(state).defaults[draft.profile],...saved},state.models.find(m=>m.id===next),saved));}
 }
 export function renderLlmPreferences(container,draft,state,onChange){
  const models=state.models.filter(m=>m.capabilities.includes('chat'));
@@ -21,7 +28,9 @@ export function renderLlmPreferences(container,draft,state,onChange){
  const model=models.find(m=>m.id===selected);
  if(!model){container.innerHTML='<h3>Parametri dei modelli chat</h3><p>Collega o scarica un LLM dal Catalogo modelli.</p>';return;}
  const active=chatModelId({...state,settings:draft});
- const values=selected===draft.chat_model?pick(draft,state):{...llmOptions(state).defaults[draft.profile],...draft.llm_overrides?.[selected]};
+ const basalt=model.engine==='basalt';
+ const saved=selected===draft.chat_model?pick(draft,state):draft.llm_overrides?.[selected]||{};
+ const values=basaltPreset({...llmOptions(state).defaults[draft.profile],...saved},model,saved);
  const num=(key,label,min,max,step=1)=>`<label class="field"><span>${label}</span><input data-setting="${key}" data-llm-setting="${key}" type="number" min="${min}" max="${max}" step="${step}" value="${values[key]}"></label>`;
  container.innerHTML=`<h3>Parametri dei modelli chat</h3><label class="field"><span>Modello da configurare</span><select id="llm-settings-model">${models.map(m=>`<option value="${esc(m.id)}" ${m.id===selected?'selected':''}>${esc(modelLabel(m))}</option>`).join('')}</select><small>${selected===active?'È il modello selezionato per chat e Assistant.':'Stai modificando il suo preset; usa il pulsante sotto per selezionarlo anche nella chat.'} Salva le impostazioni per applicare la scelta.</small></label><button type="button" id="llm-use-chat" class="btn" ${model.ready===false?'disabled':''}>Usa questo modello in chat e Assistant</button>${modelIdentityHtml(model)}<div class="settings-grid">${num('context','Contesto LLM · token totali',1024,llmOptions(state).max_context)}${num('max_tokens','Max token di risposta',64,llmOptions(state).max_output_tokens||100000)}${num('temperature','Temperatura',0,2,.1)}${num('gpu_layers','Layer su GPU',0,999)}<label class="field"><span>Thinking del modello</span><select data-setting="think_level" data-llm-setting="think_level">${['off','low','med','high','xhigh'].map(v=>`<option value="${v}" ${v===values.think_level?'selected':''}>${v}</option>`).join('')}</select></label></div><p id="context-model-note" class="small-note" aria-live="polite"></p><p>Il contesto comprende istruzioni, cronologia, immagini e risposta. Max token di risposta comprende testo e thinking: da 64 a 100.000, al massimo metà del contesto. Con un provider API il massimo effettivo dipende dal modello e dal servizio.</p><div class="mtp-settings"><label class="mtp-toggle"><input type="checkbox" data-setting="mtp_enabled" data-llm-setting="mtp_enabled" ${values.mtp_enabled?'checked':''}> MTP per questo modello</label>${num('mtp_draft_tokens','Token da anticipare',1,8)}<p id="mtp-model-note" class="small-note"></p></div><h3>Assistant con questo LLM</h3><div class="settings-grid">${num('prompt_max_tokens','Max token istruzioni immagini',256,8192)}${num('music_prompt_max_tokens','Max token stile e testo musica',256,8192)}${num('video_prompt_max_tokens','Max token istruzioni video',256,llmOptions(state).max_output_tokens||100000)}</div><p class="small-note">Sono limiti di output per Assistant; il contesto totale è quello sopra. Video: fino a 100.000 token configurabili, al massimo metà del contesto per ogni risposta. Con un provider API vale anche il limite del servizio. Le impostazioni vengono recuperate automaticamente quando selezioni questo LLM.</p><button type="button" id="llm-reset" class="text-button">Ripristina preset iniziale</button>`;
  container.querySelector('.settings-grid').insertAdjacentHTML('beforeend',num('llm_timeout','Tempo massimo per risposta LLM · secondi (anche scaletta e contenuti slide)',60,14400));
@@ -43,7 +52,9 @@ export function renderLlmPreferences(container,draft,state,onChange){
  const details=()=>{
   const note=container.querySelector('#context-model-note'),declared=model.parameters?.context_length,exceeds=declared&&values.context>declared;
   note.textContent=model.api?'Modello via API: questo valore aiuta a dimensionare gli estratti documenti e web. Il contesto effettivo dipende dal servizio; non viene allocata KV cache sul PC.':declared?modelLabel(model)+' dichiara '+Number(declared).toLocaleString('it-IT')+' token nel GGUF. '+(exceeds?'Il valore scelto supera il contesto dichiarato: compatibilità ed efficacia dell’estensione non sono garantite.':'64k corrispondono a 65.536 token.'):'Contesto massimo non rilevato: verifica le specifiche del modello. Puoi inserire il valore manualmente; 64k corrispondono a 65.536 token.';
-  container.querySelector('[data-llm-setting="gpu_layers"]').disabled=!!model.api;
+  if(basalt)note.textContent='Contesto del profilo Basalt · '+Number(declared).toLocaleString('it-IT')+' token.';
+  container.querySelector('[data-llm-setting="context"]').readOnly=basalt;
+  container.querySelector('[data-llm-setting="gpu_layers"]').disabled=!!model.api||basalt;
   note.classList.toggle('vision-warning',!!exceeds);
   const mtp=model.mtp;container.querySelector('[data-llm-setting="mtp_enabled"]').disabled=!mtp?.supported;
   container.querySelector('[data-llm-setting="mtp_draft_tokens"]').disabled=!mtp?.supported||!values.mtp_enabled;
@@ -59,6 +70,6 @@ export function renderLlmPreferences(container,draft,state,onChange){
  for(const input of container.querySelectorAll('[data-llm-setting]'))input.oninput=()=>{values[input.dataset.llmSetting]=input.type==='checkbox'?input.checked:input.type==='number'?Number(input.value):input.value;if(input.dataset.llmSetting==='llm_steering_mode'&&input.value==='glp_lora'){values.llm_steering_strength=1;container.querySelector('[data-llm-setting="llm_steering_strength"]').value=1;}persist();};
  container.querySelector('#llm-use-chat').onclick=()=>{syncLlmDraft(draft,state,selected);if(cpuMode(state))draft.cpu_chat_model=selected;onChange?.();renderLlmPreferences(container,draft,state,onChange);};
  container.querySelector('#llm-settings-model').onchange=e=>{selected=e.target.value;renderLlmPreferences(container,draft,state,onChange);};
- container.querySelector('#llm-reset').onclick=()=>{Object.assign(values,llmOptions(state).defaults[draft.profile]);persist();renderLlmPreferences(container,draft,state,onChange);};
+ container.querySelector('#llm-reset').onclick=()=>{Object.assign(values,basaltPreset(llmOptions(state).defaults[draft.profile],model));persist();renderLlmPreferences(container,draft,state,onChange);};
  details();
 }

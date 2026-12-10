@@ -167,6 +167,8 @@ class Engine(MusicEngine, VideoEngine, ToolsEngine):
         if kind=='music':runtime_options=(('music_backend',music_backend(settings)),('music_threads',settings['music_threads']),('memory_policy',settings.get('memory_policy','on_demand')))
         if kind=='video':runtime_options=(('offload',video_options(model,settings,False)['offload']),('threads',settings['threads']),('memory_policy',settings.get('memory_policy','on_demand')))
         if kind=='chat': runtime_options+=(('mtp_tokens',mtp_tokens(model,settings)),)
+        if model.get('engine')=='basalt':
+            runtime_options+=(('basalt_profile',json.dumps(model['basalt'],sort_keys=True)),)
         if kind=='chat' and settings.get('llm_steering_enabled'):
             from .llm_steering import fingerprint as steering_fingerprint
             runtime_options+=(('steering',steering_fingerprint(settings)),)
@@ -175,7 +177,7 @@ class Engine(MusicEngine, VideoEngine, ToolsEngine):
             runtime_options+=(('accelerator_files',stamp(self.root)),)
         return (kind, tuple(fingerprint), runtime_options)
 
-    def configure(self, settings):
+    def configure(self, settings, *, keep_active_chat=False):
         if hasattr(self,'execution_settings'):settings=self.execution_settings(settings)
         with self.process_lock:
             self.policy = settings.get('memory_policy', 'on_demand')
@@ -188,6 +190,10 @@ class Engine(MusicEngine, VideoEngine, ToolsEngine):
                 model = self.catalog.get(settings.get(field))
                 if model and not model.get('api') and not model.get('remote_media'):
                     wanted.add(self.session_key(kind,model,settings))
+            if keep_active_chat and self.active and self.active.kind=='chat':
+                current = self.catalog.get(self.active.model['id'])
+                if current and self.session_key('chat',current,self.active.settings)==self.active.key:
+                    wanted.add(self.active.key)
             # Keep an explicitly selected extra image model between messages,
             # including after the queue returns to the saved global settings.
             if settings.get('execution_mode')!='cpu' and self.active and self.active.kind=='image':
@@ -204,6 +210,24 @@ class Engine(MusicEngine, VideoEngine, ToolsEngine):
                 for key in list(self.sessions):
                     if key != keep:
                         self._drop(key)
+
+    def prepare_rag(self, settings, stage):
+        """Keep the chat process if the GPU embedding model fits beside it."""
+        with self.process_lock:
+            if not any(session.alive() for session in self.sessions.values()) and not self.warm_image:
+                return
+            from .embeddinggemma2 import memory_assessment as assess_gemma
+            from .hardware import detect_hardware
+            from .ovis import memory_assessment as assess_ovis
+            try:
+                hardware = detect_hardware(refresh=True)
+                assessment = assess_gemma(settings, hardware) or assess_ovis(settings, hardware)
+            except (OSError, ValueError):
+                assessment = None
+            if assessment and assessment['status']=='ok':
+                return
+            stage('RAG · rilascio del modello inattivo per liberare memoria per gli embedding')
+            self.stop()
 
     def _release_idle_ram_for_chat(self, model, settings, cancel, stage):
         """Keep warm workers only when the incoming model has enough RAM."""
@@ -233,6 +257,16 @@ class Engine(MusicEngine, VideoEngine, ToolsEngine):
             self.configure(settings)
             key = self.session_key(kind, model, settings)
             large_host_weights = kind == 'video'
+            basalt = model.get('engine') == 'basalt'
+            for other, session in list(self.sessions.items()):
+                if other != key and (basalt or session.model.get('engine') == 'basalt'):
+                    if stage:stage('Rilascio memoria · '+model_label(session.model))
+                    self._drop(other, keep_warm=False)
+            if basalt:
+                if self.warm_image:
+                    self.warm_image.stop()
+                    self.warm_image = None
+                self.cache.clear()
             if self.policy == 'on_demand':
                 for old in list(self.sessions):
                     if old != key:
@@ -270,7 +304,7 @@ class Engine(MusicEngine, VideoEngine, ToolsEngine):
 
     def prepare(self, settings, cancel, stage):
         self.configure(settings)
-        if self.policy != 'resident':
+        if self.policy != 'resident' or self.catalog.get(settings.get('chat_model'),{}).get('engine')=='basalt':
             return
         seen = set()
         for field,capability in (('chat_model','chat'),('create_model','create'),('edit_model','edit'),('diagram_model','create'),('_image_model','create'),('music_model','music'),('video_model','video')):
@@ -338,6 +372,23 @@ class Engine(MusicEngine, VideoEngine, ToolsEngine):
             if stage:stage('Connessione API · '+model_label(model))
             return
         self.remote_config = None
+        if model.get('engine')=='basalt':
+            from .basalt_runtime import preset, start
+            if settings['profile']=='cpu' or settings['backend']=='cpu':
+                raise ValueError('Basalt richiede una GPU NVIDIA. Seleziona un dispositivo LLM GPU.')
+            settings=preset(settings,model)
+            session=self._activate('chat',model,settings,log_path,cancel,stage)
+            self.active_model=model
+            if session.ready and session.alive():
+                session.uses += 1
+                return
+            try:
+                start(self.root,session,settings,cancel,stage,self.process_lock)
+            except BaseException:
+                with self.process_lock:
+                    if self.sessions.get(session.key) is session:self._drop(session.key,remember=False)
+                raise
+            return
         from .llm_acceleration import plan, child_environment, check_hardware
         if cancel.is_set():raise Cancelled()
         files = self.model_files(model,settings)
@@ -425,7 +476,13 @@ class Engine(MusicEngine, VideoEngine, ToolsEngine):
             return self.api_client.completion(config,key,messages,settings,cancel,on_text,schema,on_reasoning)
         body = {"messages": messages, "temperature": settings["temperature"], "max_tokens": settings["max_tokens"],
                 "stream": on_text is not None}
-        body.update(thinking_parameters(getattr(self, "active_model", {}), settings, router=on_text is None))
+        model=getattr(self,'active_model',{})
+        basalt=model.get('engine')=='basalt'
+        if basalt:
+            from .basalt_runtime import request_options
+            body.update(request_options(model,settings,on_text is None))
+        else:
+            body.update(thinking_parameters(model,settings,router=on_text is None))
         if (getattr(self.active,'acceleration',None) and body.get('reasoning_budget_tokens')==0
                 and not body.get('chat_template_kwargs',{}).get('enable_thinking')):
             # Thinking is already explicitly off. A redundant budget=0 makes
@@ -441,6 +498,7 @@ class Engine(MusicEngine, VideoEngine, ToolsEngine):
             with urllib.request.urlopen(req, timeout=settings.get('llm_timeout',1800)) as response:
                 if on_text is None:
                     value = json.load(response)
+                    if basalt:self._log_basalt_timings(value)
                     if cancel.is_set():
                         raise Cancelled()
                     content=value["choices"][0]["message"]["content"]
@@ -459,6 +517,7 @@ class Engine(MusicEngine, VideoEngine, ToolsEngine):
                     if data == b"[DONE]":
                         break
                     event = json.loads(data)
+                    if basalt:self._log_basalt_timings(event)
                     if event.get("error"):
                         raise ValueError(str(event["error"]))
                     choices = event.get("choices") or []
@@ -482,6 +541,13 @@ class Engine(MusicEngine, VideoEngine, ToolsEngine):
         except urllib.error.HTTPError as exc:
             detail = exc.read(4096).decode("utf-8", "replace")
             raise RuntimeError(f"Il motore chat ha restituito {exc.code}: {detail}") from exc
+
+    @staticmethod
+    def _log_basalt_timings(event):
+        timings=event.get('timings') or {}
+        prefill, generation=timings.get('prompt_per_second'), timings.get('predicted_per_second')
+        if isinstance(prefill,(int,float)) and isinstance(generation,(int,float)):
+            logging.getLogger('h3chat.engine').info('Basalt · prefill %.1f t/s · generazione %.1f t/s',prefill,generation)
 
     def route(self, history, settings, cancel):
         from .voice import route as voice_route

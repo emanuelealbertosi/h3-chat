@@ -43,6 +43,23 @@ class ResidencyTests(unittest.TestCase):
             s.process=Process();s.ready=True
         return s
 
+    def test_basalt_releases_other_sessions_even_with_resident_policy(self):
+        pack=self.root/'inkling.basalt'
+        pack.write_bytes(b'BASALTMF')
+        row={'context':180000,'vision':True,'spec':4}
+        self.models['basalt']={'id':'basalt','name':'Inkling','engine':'basalt',
+            'basalt':row,'external':True,'capabilities':['chat','vision'],
+            'files':[{'role':'model','path':str(pack),'size':8}]}
+        settings=self.settings|{'memory_policy':'resident','profile':'balanced','backend':'cuda'}
+        image=self.loaded('image','image',settings)
+        settings=settings|{'chat_model':'basalt','context':180000}
+        chat=self.loaded('chat','basalt',settings)
+        self.assertFalse(image.alive())
+        self.assertIs(chat,self.loaded('chat','basalt',settings))
+        replacement=self.loaded('image','image',settings)
+        self.assertFalse(chat.alive())
+        self.assertTrue(replacement.alive())
+
     def test_on_demand_reuses_image_for_create_edit_and_evicts_before_chat(self):
         llm=self.loaded('chat','llm')
         create=self.loaded('image','image')
@@ -52,6 +69,26 @@ class ResidencyTests(unittest.TestCase):
         again=self.loaded('chat','llm')
         self.assertFalse(edit.alive());self.assertIsNot(llm,again)
         self.assertGreater(self.engine.cache.snapshot()['mapped_bytes'],0)
+
+    def test_chat_override_survives_queue_reset_and_is_reused(self):
+        selected = self.settings | {'context': 32768}
+        llm = self.loaded('chat','llm',selected)
+        self.engine.configure(self.settings | {'chat_model':''},keep_active_chat=True)
+        self.assertTrue(llm.alive())
+        self.assertIs(llm,self.loaded('chat','llm',selected))
+        self.engine.configure(self.settings | {'chat_model':''})
+        self.assertFalse(llm.alive())
+
+    def test_gpu_rag_releases_chat_only_when_memory_is_insufficient(self):
+        llm = self.loaded('chat','llm')
+        settings = self.settings | {'rag_device':'gpu','rag_embedding_profile':'embeddinggemma2'}
+        with patch('h3chat.hardware.detect_hardware'), patch('h3chat.embeddinggemma2.memory_assessment') as estimate:
+            estimate.return_value = {'status':'ok'}
+            self.engine.prepare_rag(settings,self.fail)
+            self.assertTrue(llm.alive())
+            estimate.return_value = {'status':'oom'}
+            self.engine.prepare_rag(settings,lambda _: None)
+        self.assertFalse(llm.alive())
 
     def test_resident_retains_distinct_models_and_deduplicates_shared_image(self):
         settings=self.settings|{'memory_policy':'resident','edit_model':'edit'}

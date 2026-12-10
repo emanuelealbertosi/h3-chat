@@ -15,6 +15,8 @@ INCLUDE=(*INCLUDE,'scripts/reset_admin_password.py','remix-runtimes.json','scrip
 
 INCLUDE=(*INCLUDE,'scripts/install-ph3.py','scripts/ph3-sources.json')
 
+INCLUDE=(*INCLUDE,'scripts/link_basalt.py')
+
 # Git ignore rules do not apply to release archives. Keep local handoffs and
 # production-run notes out even when an older checkout still contains them.
 PRIVATE_FILES=frozenset(('docs/h3-session-state.json','docs/video-roadmap.md'))

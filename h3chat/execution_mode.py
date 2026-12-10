@@ -13,7 +13,7 @@ def effective(settings,catalog=None,mode=None):
     if mode is not None:settings['execution_mode']=mode
     if not cpu(settings):return settings
     if catalog is not None:
-        available=[m['id'] for m in catalog.values() if m.get('ready',True) and 'chat' in m.get('capabilities',[])]
+        available=[m['id'] for m in catalog.values() if m.get('ready',True) and 'chat' in m.get('capabilities',[]) and m.get('engine')!='basalt']
         selected=next((key for key in (settings.get('cpu_chat_model'),settings.get('chat_model'),*available) if key in available),'')
         settings=merge_llm_settings(settings,{'chat_model':selected})
     settings.update(profile='cpu',backend='cpu',gpu_layers=0,llm_device='cpu',image_device='cpu',
@@ -27,6 +27,7 @@ def require_model(settings,model,capability):
     if not cpu(settings):return
     if capability!='chat':raise ValueError(MEDIA_ERROR)
     if not model or 'chat' not in model.get('capabilities',[]):raise ValueError(API_ERROR)
+    if model.get('engine')=='basalt':raise ValueError('Basalt richiede la modalità GPU.')
 
 def guard_intent(settings,intent):
     if cpu(settings) and intent in MEDIA_INTENTS:raise ValueError(MEDIA_ERROR)
