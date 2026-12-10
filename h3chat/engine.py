@@ -226,7 +226,7 @@ class Engine(MusicEngine, VideoEngine, ToolsEngine):
                 assessment = None
             if assessment and assessment['status']=='ok':
                 return
-            stage('RAG · rilascio del modello inattivo per liberare memoria per gli embedding')
+            if stage:stage('RAG · rilascio del modello inattivo per liberare memoria per gli embedding')
             self.stop()
 
     def _release_idle_ram_for_chat(self, model, settings, cancel, stage):

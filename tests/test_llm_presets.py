@@ -57,7 +57,9 @@ class LlmPresetsTests(unittest.TestCase):
   self.assertEqual(restored['max_tokens'],100000)
   cfg={'model':'fixture','thinking':'none','format':'json_object'}
   self.assertEqual(request_body(cfg,[{'role':'user','content':'Synthetic request'}],saved,True,None)['max_tokens'],100000)
-  for patch in ({'context':262144,'max_tokens':100001},{'context':262144,'max_tokens':True}):
+  basalt_budget=self.app.validate_settings({'context':1048576,'max_tokens':184000})
+  self.assertEqual(basalt_budget['max_tokens'],184000)
+  for patch in ({'context':262144,'max_tokens':131073},{'context':262144,'max_tokens':True}):
    with self.assertRaises(ValueError):self.app.validate_settings(patch)
 
  def test_regenerate_uses_current_vision_device_without_changing_original_request(self):

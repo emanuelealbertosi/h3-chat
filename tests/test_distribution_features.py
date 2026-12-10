@@ -12,7 +12,11 @@ class DistributionFeatureTests(unittest.TestCase):
         for platform in ('windows','linux'):
             with self.subTest(platform=platform):
                 with self.assertRaisesRegex(ValueError,'install-ph3'):verify_members(REQUIRED,platform=platform)
-                self.assertEqual(verify_members(REQUIRED|NVIDIA_INSTALLER_FILES,platform=platform)['total_required_files'],len(REQUIRED|NVIDIA_INSTALLER_FILES))
+                required=REQUIRED|NVIDIA_INSTALLER_FILES
+                if platform=='windows':
+                    with self.assertRaisesRegex(ValueError,'link_basalt'):verify_members(required,platform=platform)
+                    required=required|{'scripts/link_basalt.py'}
+                self.assertEqual(verify_members(required,platform=platform)['total_required_files'],len(required))
     def test_common_archive_gate_checks_relative_or_packaged_members(self):
         expected=verify_members(REQUIRED)
         self.assertEqual(verify_members('H3-Chat/'+name for name in REQUIRED),expected)

@@ -198,7 +198,7 @@ class Knowledge:
         from .project_uploads import ProjectUploads
         self.uploads=ProjectUploads(self)
     @contextmanager
-    def resource(self,settings,cancel,stage):
+    def resource(self,settings,cancel,stage=None):
         gpu=settings.get('rag_device')=='gpu' and bool(settings.get('rag_embedding_model'));locked=False
         try:
             if gpu:
